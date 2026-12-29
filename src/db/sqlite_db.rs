@@ -660,7 +660,7 @@ impl DbTrait for DbSqlite {
     }
 
     fn get(&self, index: usize) -> Option<&Self::Entry> {
-        self.iter().nth(index)
+        self.either_iter().nth(index)
     }
 
     fn iter(&self) -> impl Iterator<Item = &'_ Self::Entry> {

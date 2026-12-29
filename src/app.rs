@@ -382,6 +382,8 @@ impl<Db: DbTrait + 'static> cosmic::Application for AppState<Db> {
             AppMsg::ClosePopup => return self.close_popup(),
             AppMsg::Search(query) => {
                 self.db.set_query_and_search(query);
+                self.focused = 0;
+                self.page = 0;
             }
             AppMsg::ClipboardEvent(message) => match message {
                 clipboard::ClipboardMessage::Connected => {

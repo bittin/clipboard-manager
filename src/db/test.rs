@@ -244,6 +244,25 @@ async fn delete_favorite_then_restart() -> Result<()> {
 
 #[tokio::test]
 #[serial]
+async fn get_follows_search() -> Result<()> {
+    let db_path = prepare_db_dir();
+
+    let mut db = DbSqlite::with_path(&Config::default(), &db_path).await?;
+
+    db.insert_with_time(build_content(&[("text/plain", "apple")]), 1000)
+        .await?;
+    db.insert_with_time(build_content(&[("text/plain", "banana")]), 2000)
+        .await?;
+
+    db.set_query_and_search("apple".into());
+
+    assert_eq!(db.get(0).unwrap().id, 1000);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
 async fn lock() {
     let db_path = prepare_db_dir();
 
