@@ -113,11 +113,6 @@ impl SeatData {
     }
 }
 
-pub struct Event {
-    pub event: ZwlrDataControlOfferV1,
-    pub data: HashSet<String>,
-}
-
 pub struct CommonState {
     pub seats: Vec<(WlSeat, SeatData)>,
     pub clipboard_manager: ZwlrDataControlManagerV1,
@@ -165,7 +160,6 @@ struct State {
     /// Set by a Selection event, taken by `start_watching`.
     new_selection: bool,
     // waker: Waker,
-    events: Vec<Event>,
 }
 
 delegate_dispatch!(State: [WlSeat: ()] => CommonState);
@@ -211,11 +205,7 @@ impl Dispatch<ZwlrDataControlDeviceV1, WlSeat> for State {
     ) {
         match event {
             zwlr_data_control_device_v1::Event::DataOffer { id } => {
-                state.offers.insert(id.clone(), HashSet::new());
-                state.events.push(Event {
-                    event: id,
-                    data: HashSet::new(),
-                })
+                state.offers.insert(id, HashSet::new());
             }
             zwlr_data_control_device_v1::Event::Selection { id } => {
                 state.new_selection = true;
@@ -395,7 +385,6 @@ impl Watcher {
             offers: HashMap::new(),
             got_primary_selection: false,
             new_selection: false,
-            events: Vec::new(),
         };
 
         Ok(Watcher {
