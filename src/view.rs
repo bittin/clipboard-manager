@@ -260,7 +260,12 @@ impl<Db: DbTrait> AppState<Db> {
         is_focused: bool,
         image_data: &'a [u8],
     ) -> Element<'a, AppMsg> {
-        let handle = image::Handle::from_bytes(image_data.to_owned());
+        let handle = self
+            .image_handles
+            .borrow_mut()
+            .entry(entry.id())
+            .or_insert_with(|| image::Handle::from_bytes(image_data.to_owned()))
+            .clone();
 
         self.base_entry(entry, is_focused, image(handle).width(Length::Fill))
     }

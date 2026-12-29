@@ -17,7 +17,7 @@ use cosmic::iced::{self, Limits, Subscription};
 use cosmic::surface;
 use cosmic::surface::action::LiveSettings;
 
-use cosmic::widget::{MouseArea, Space, qr_code};
+use cosmic::widget::{MouseArea, Space, image, qr_code};
 
 use cosmic::{Element, app::Task};
 use futures::StreamExt;
@@ -26,7 +26,7 @@ use regex::Regex;
 
 use crate::clipboard::ClipboardError;
 use crate::config::{Config, PRIVATE_MODE};
-use crate::db::{DbMessage, DbTrait, EntryTrait, MimeDataMap};
+use crate::db::{DbMessage, DbTrait, EntryId, EntryTrait, MimeDataMap};
 use crate::message::{AppMsg, ConfigMsg, ContextMenuMsg};
 use crate::navigation::EventMsg;
 use crate::utils::task_message;
@@ -34,6 +34,8 @@ use crate::view::SCROLLABLE_ID;
 use crate::{clipboard, clipboard_watcher, config, navigation};
 
 use cosmic::cosmic_config;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::atomic::{self};
 use std::time::Duration;
 
@@ -54,6 +56,9 @@ pub struct AppState<Db: DbTrait> {
     pub qr_code: Option<Result<qr_code::Data, ()>>,
     last_quit: Option<(i64, PopupKind)>,
     pub preferred_mime_types_regex: Vec<Regex>,
+    /// One handle per shown image: a new one each draw makes the renderer
+    /// load the image again.
+    pub image_handles: RefCell<HashMap<EntryId, image::Handle>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +189,7 @@ impl<Db: DbTrait + 'static> AppState<Db> {
         self.focused = 0;
         self.page = 0;
         self.db.set_query_and_search("".into());
+        self.image_handles.get_mut().clear();
 
         if let Some(popup) = self.popup.take() {
             // info!("destroy {:?}", popup.id);
@@ -302,6 +308,7 @@ impl<Db: DbTrait + 'static> cosmic::Application for AppState<Db> {
             config_handler: flags.config_handler,
             popup: None,
             db,
+            image_handles: Default::default(),
             clipboard_state: ClipboardState::Init,
             focused: 0,
             qr_code: None,
@@ -370,6 +377,7 @@ impl<Db: DbTrait + 'static> cosmic::Application for AppState<Db> {
                             }
                         })
                         .collect();
+                    self.image_handles.get_mut().clear();
                 }
                 self.config = config;
             }
