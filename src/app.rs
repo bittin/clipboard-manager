@@ -17,7 +17,7 @@ use cosmic::iced::{self, Limits, Subscription};
 use cosmic::surface;
 use cosmic::surface::action::LiveSettings;
 
-use cosmic::widget::{MouseArea, Space, image, qr_code};
+use cosmic::widget::{MouseArea, Space, image, qr_code, text_input};
 
 use cosmic::{Element, app::Task};
 use futures::StreamExt;
@@ -30,7 +30,7 @@ use crate::db::{DbMessage, DbTrait, EntryId, EntryTrait, MimeDataMap};
 use crate::message::{AppMsg, ConfigMsg, ContextMenuMsg};
 use crate::navigation::EventMsg;
 use crate::utils::task_message;
-use crate::view::SCROLLABLE_ID;
+use crate::view::{SCROLLABLE_ID, SEARCH_ID};
 use crate::{clipboard, clipboard_watcher, config, navigation};
 
 use cosmic::cosmic_config;
@@ -237,7 +237,7 @@ impl<Db: DbTrait + 'static> AppState<Db> {
                         ..Default::default()
                     })
                 } else {
-                    surface::surface_task(surface::action::app_popup(
+                    let open = surface::surface_task(surface::action::app_popup(
                         |_| LiveSettings::default(),
                         move |app: &mut AppState<Db>| {
                             let mut popup_settings = app.core.applet.get_popup_settings(
@@ -256,7 +256,9 @@ impl<Db: DbTrait + 'static> AppState<Db> {
                             popup_settings
                         },
                         None,
-                    ))
+                    ));
+                    // The search field only looks active until it has the focus.
+                    open.chain(text_input::focus(SEARCH_ID.clone()))
                 }
             }
             PopupKind::QuickSettings => surface::surface_task(surface::action::app_popup(

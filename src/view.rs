@@ -42,6 +42,7 @@ where
     Column::new()
 }
 
+pub static SEARCH_ID: LazyLock<Id> = LazyLock::new(|| Id::new("search"));
 pub static SCROLLABLE_ID: LazyLock<Id> = LazyLock::new(|| Id::new("scrollable"));
 
 impl<Db: DbTrait> AppState<Db> {
@@ -139,6 +140,7 @@ impl<Db: DbTrait> AppState<Db> {
                     .push(
                         text_input::search_input(fl!("search_entries"), self.db.get_query())
                             .always_active()
+                            .id(SEARCH_ID.clone())
                             .on_input(AppMsg::Search)
                             .on_paste(AppMsg::Search)
                             .on_clear(AppMsg::Search("".into()))

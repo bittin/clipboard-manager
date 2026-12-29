@@ -17,7 +17,19 @@ pub enum EventMsg {
 pub fn sub() -> Subscription<EventMsg> {
     listen_with(|event, status, _| {
         match status {
-            event::Status::Captured => None,
+            // The focused search field captures these two, but they still
+            // copy the entry and close the popup.
+            event::Status::Captured => match event {
+                cosmic::iced::Event::Keyboard(cosmic::iced::keyboard::Event::KeyPressed {
+                    key:
+                        cosmic::iced::keyboard::Key::Named(
+                            named @ (cosmic::iced::keyboard::key::Named::Enter
+                            | cosmic::iced::keyboard::key::Named::Escape),
+                        ),
+                    ..
+                }) => Some(EventMsg::Event(named)),
+                _ => None,
+            },
             event::Status::Ignored => {
                 match event {
                     cosmic::iced::Event::PlatformSpecific(
