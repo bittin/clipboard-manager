@@ -5,7 +5,9 @@ use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap, HashSet},
     fmt::Debug,
+    fs,
     hash::{DefaultHasher, Hash, Hasher},
+    os::unix::fs::PermissionsExt,
     path::Path,
 };
 
@@ -122,6 +124,45 @@ fn hash_entry_content<H: Hasher>(data: &MimeDataMap, state: &mut H) {
     }
 }
 
+/// The history holds whatever was copied, so only its owner gets to read it.
+fn restrict_permissions(db_dir: &Path) {
+    let set = |path: &Path, mode| match fs::set_permissions(path, fs::Permissions::from_mode(mode))
+    {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => warn!("can't set permissions of {}: {e}", path.display()),
+    };
+
+    set(db_dir, 0o700);
+    for suffix in ["", "-wal", "-shm"] {
+        set(&db_dir.join(format!("{DB_FILENAME}{suffix}")), 0o600);
+    }
+}
+
+/// Moves the write-ahead log into the database and empties it, so deleted
+/// content doesn't stay there.
+async fn truncate_wal(conn: &mut SqliteConnection) {
+    if let Err(e) = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+        .execute(conn)
+        .await
+    {
+        warn!("can't checkpoint the database: {e}");
+    }
+}
+
+/// Rewrites the database without its free pages, so the file shrinks.
+async fn vacuum(conn: &mut SqliteConnection) -> Result<()> {
+    let free: i64 = sqlx::query_scalar("PRAGMA freelist_count")
+        .fetch_one(&mut *conn)
+        .await?;
+
+    if free > 0 {
+        sqlx::query("VACUUM").execute(conn).await?;
+    }
+
+    Ok(())
+}
+
 fn get_hash_entry_content(data: &MimeDataMap) -> u64 {
     let mut hasher = DefaultHasher::new();
     hash_entry_content(data, &mut hasher);
@@ -193,6 +234,8 @@ impl DbTrait for DbSqlite {
 
         info!("db_path: {}", db_path.display());
 
+        restrict_permissions(db_dir);
+
         let db_path = db_path
             .to_str()
             .ok_or(anyhow!("can't convert path to str"))?;
@@ -202,7 +245,14 @@ impl DbTrait for DbSqlite {
             Sqlite::create_database(db_path).await?;
         }
 
+        // Again, for a database that was just created.
+        restrict_permissions(db_dir);
+
         let mut conn = SqliteConnection::connect(db_path).await?;
+
+        sqlx::query("PRAGMA secure_delete = ON")
+            .execute(&mut conn)
+            .await?;
 
         let migration_path = db_dir.join("migrations");
         std::fs::create_dir_all(&migration_path)?;
@@ -282,6 +332,13 @@ impl DbTrait for DbSqlite {
                     // nothing to do
                 }
             }
+        }
+
+        if lock.owns_lock() {
+            if let Err(e) = vacuum(&mut conn).await {
+                warn!("can't vacuum the database: {e}");
+            }
+            truncate_wal(&mut conn).await;
         }
 
         let mut db = DbSqlite {
@@ -505,6 +562,7 @@ impl DbTrait for DbSqlite {
         "#;
 
         sqlx::query(query).bind(id).execute(&mut self.conn).await?;
+        truncate_wal(&mut self.conn).await;
 
         match self.entries.remove(&id) {
             Some(entry) => {
@@ -530,6 +588,7 @@ impl DbTrait for DbSqlite {
         "#;
 
         sqlx::query(query_delete).execute(&mut self.conn).await?;
+        truncate_wal(&mut self.conn).await;
 
         self.reload().await?;
 

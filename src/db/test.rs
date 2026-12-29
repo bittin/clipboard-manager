@@ -1,5 +1,6 @@
 use std::{
     fs,
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     thread::sleep,
     time::Duration,
@@ -262,6 +263,67 @@ async fn get_follows_search() -> Result<()> {
     db.add_favorite(1000, None).await?;
 
     assert_eq!(db.latest().unwrap().id, 2000);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn database_is_private() -> Result<()> {
+    let db_path = prepare_db_dir();
+    let db = DbSqlite::with_path(&Config::default(), &db_path).await?;
+
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let files = || {
+        fs::read_dir(&db_path)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().contains(".sqlite"))
+    };
+
+    assert_eq!(mode(&db_path), 0o700);
+    files().for_each(|file| assert_eq!(mode(&file), 0o600));
+
+    // A database from an earlier version that others could read.
+    fs::set_permissions(&db_path, fs::Permissions::from_mode(0o755))?;
+    for file in files() {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o644))?;
+    }
+    drop(db);
+    let _db = DbSqlite::with_path(&Config::default(), &db_path).await?;
+
+    assert_eq!(mode(&db_path), 0o700);
+    files().for_each(|file| assert_eq!(mode(&file), 0o600));
+
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
+async fn deleted_text_leaves_the_disk() -> Result<()> {
+    let db_path = prepare_db_dir();
+    let mut db = DbSqlite::with_path(&Config::default(), &db_path).await?;
+
+    let on_disk = |text: &str| {
+        fs::read_dir(&db_path)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| fs::read(e.path()).ok())
+            .any(|bytes| bytes.windows(text.len()).any(|w| w == text.as_bytes()))
+    };
+
+    db.insert_with_time(build_content(&[("text/plain", "made-up-secret-1")]), 1000)
+        .await?;
+    db.insert_with_time(build_content(&[("text/plain", "made-up-secret-2")]), 2000)
+        .await?;
+    assert!(on_disk("made-up-secret-1"));
+
+    db.delete(1000).await?;
+    assert!(!on_disk("made-up-secret-1"));
+
+    db.clear().await?;
+    assert!(!on_disk("made-up-secret-2"));
 
     Ok(())
 }
