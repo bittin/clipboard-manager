@@ -211,6 +211,29 @@ impl Debug for Entry {
     }
 }
 
+impl DbSqlite {
+    async fn remove_entry(&mut self, id: EntryId) -> Result<()> {
+        let query = r#"
+            DELETE FROM ClipboardEntries
+            WHERE id = ?;
+        "#;
+
+        sqlx::query(query).bind(id).execute(&mut self.conn).await?;
+
+        match self.entries.remove(&id) {
+            Some(entry) => {
+                self.hashs.remove(&entry.get_hash());
+                self.times.remove(&entry.creation);
+            }
+            None => {
+                warn!("no entry to remove")
+            }
+        }
+
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 impl DbSqlite {
     pub(super) fn connection(&mut self) -> &mut SqliteConnection {
@@ -273,74 +296,6 @@ impl DbTrait for DbSqlite {
         let mut lock = LockFile::open(&db_dir.join(LOCK_FILENAME))?;
         lock.try_lock()?;
 
-        if lock.owns_lock()
-            && let Some(max_duration) = config.maximum_entries_lifetime()
-        {
-            let now_millis = utils::now_millis();
-            let max_millis = max_duration.as_millis().try_into().unwrap_or(u64::MAX);
-
-            let query_delete_old_one = r#"
-                DELETE FROM ClipboardEntries
-                WHERE (? - creation) >= ? AND id NOT IN(
-                    SELECT id
-                    FROM FavoriteClipboardEntries
-                );
-            "#;
-
-            sqlx::query(query_delete_old_one)
-                .bind(now_millis)
-                .bind(max_millis as i64)
-                .execute(&mut conn)
-                .await
-                .unwrap();
-        }
-
-        if lock.owns_lock()
-            && let Some(max_number_of_entries) = &config.maximum_entries_number
-        {
-            let query_get_most_older = r#"
-                SELECT creation
-                FROM ClipboardEntries
-                ORDER BY creation DESC
-                LIMIT 1 OFFSET ?
-            "#;
-
-            match sqlx::query(query_get_most_older)
-                .bind(max_number_of_entries)
-                .fetch_optional(&mut conn)
-                .await
-                .unwrap()
-            {
-                Some(r) => {
-                    let creation: Time = r.get("creation");
-
-                    let query_delete_old_one = r#"
-                
-                            DELETE FROM ClipboardEntries
-                            WHERE creation <= ? AND id NOT IN (
-                                SELECT id
-                                FROM FavoriteClipboardEntries);
-                            "#;
-
-                    sqlx::query(query_delete_old_one)
-                        .bind(creation)
-                        .execute(&mut conn)
-                        .await
-                        .unwrap();
-                }
-                None => {
-                    // nothing to do
-                }
-            }
-        }
-
-        if lock.owns_lock() {
-            if let Err(e) = vacuum(&mut conn).await {
-                warn!("can't vacuum the database: {e}");
-            }
-            truncate_wal(&mut conn).await;
-        }
-
         let mut db = DbSqlite {
             data_version: fetch_data_version(&mut conn).await?,
             conn,
@@ -356,6 +311,15 @@ impl DbTrait for DbSqlite {
         };
 
         db.reload().await?;
+
+        if db.lock.owns_lock() {
+            db.apply_limits(config).await?;
+
+            if let Err(e) = vacuum(&mut db.conn).await {
+                warn!("can't vacuum the database: {e}");
+            }
+            truncate_wal(&mut db.conn).await;
+        }
 
         Ok(db)
     }
@@ -556,23 +520,47 @@ impl DbTrait for DbSqlite {
             self.remove_favorite(id).await?;
         }
 
-        let query = r#"
-            DELETE FROM ClipboardEntries
-            WHERE id = ?;
-        "#;
-
-        sqlx::query(query).bind(id).execute(&mut self.conn).await?;
+        self.remove_entry(id).await?;
         truncate_wal(&mut self.conn).await;
 
-        match self.entries.remove(&id) {
-            Some(entry) => {
-                self.hashs.remove(&entry.get_hash());
-                self.times.remove(&entry.creation);
-            }
-            None => {
-                warn!("no entry to remove")
-            }
+        self.search();
+        Ok(())
+    }
+
+    async fn apply_limits(&mut self, config: &Config) -> Result<()> {
+        if !self.lock.owns_lock() {
+            return Ok(());
         }
+
+        let now = utils::now_millis();
+        let max_age = config
+            .maximum_entries_lifetime()
+            .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        let max_number = config
+            .maximum_entries_number
+            .map_or(usize::MAX, |n| n as usize);
+
+        // Favorites are never dropped, but they count towards the number.
+        let expired = self
+            .times
+            .iter()
+            .rev()
+            .enumerate()
+            .filter(|(newer, (creation, id))| {
+                !self.favorites.contains(id)
+                    && (*newer >= max_number || max_age.is_some_and(|max| now - **creation >= max))
+            })
+            .map(|(_, (_, id))| *id)
+            .collect::<Vec<_>>();
+
+        if expired.is_empty() {
+            return Ok(());
+        }
+
+        for id in expired {
+            self.remove_entry(id).await?;
+        }
+        truncate_wal(&mut self.conn).await;
 
         self.search();
         Ok(())

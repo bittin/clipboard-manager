@@ -330,6 +330,36 @@ async fn deleted_text_leaves_the_disk() -> Result<()> {
 
 #[tokio::test]
 #[serial]
+async fn limits_keep_favorites_and_newest() -> Result<()> {
+    let db_path = prepare_db_dir();
+    let mut db = DbSqlite::with_path(&Config::default(), &db_path).await?;
+    let now = crate::utils::now_millis();
+
+    for (age, text) in [
+        (4, "old favorite"),
+        (3, "older"),
+        (2, "newer"),
+        (1, "newest"),
+    ] {
+        db.insert_with_time(build_content(&[("text/plain", text)]), now - age)
+            .await?;
+    }
+    db.add_favorite(now - 4, None).await?;
+
+    let config = Config {
+        maximum_entries_number: Some(2),
+        ..Default::default()
+    };
+    db.apply_limits(&config).await?;
+
+    let kept: Vec<_> = db.iter().map(|e| e.id).collect();
+    assert_eq!(kept, vec![now - 4, now - 1, now - 2]);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
 async fn lock() {
     let db_path = prepare_db_dir();
 

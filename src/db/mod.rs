@@ -174,6 +174,9 @@ pub trait DbTrait: Sized {
 
     async fn delete(&mut self, data: EntryId) -> Result<()>;
 
+    /// Drops the entries that are too old or too many.
+    async fn apply_limits(&mut self, config: &Config) -> Result<()>;
+
     async fn clear(&mut self) -> Result<()>;
 
     async fn add_favorite(&mut self, entry: EntryId, index: Option<usize>) -> Result<()>;

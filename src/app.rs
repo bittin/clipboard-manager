@@ -393,6 +393,9 @@ impl<Db: DbTrait + 'static> cosmic::Application for AppState<Db> {
                     if let Err(e) = block_on(self.db.insert(data)) {
                         error!("can't insert data: {e}");
                     }
+                    if let Err(e) = block_on(self.db.apply_limits(&self.config)) {
+                        error!("can't drop old entries: {e}");
+                    }
                 }
                 clipboard::ClipboardMessage::ErrorRecoverable(e) => {
                     warn!("clipboard recoverable error: {e}");
