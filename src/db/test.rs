@@ -258,6 +258,11 @@ async fn get_follows_search() -> Result<()> {
 
     assert_eq!(db.get(0).unwrap().id, 1000);
 
+    db.set_query_and_search("".into());
+    db.add_favorite(1000, None).await?;
+
+    assert_eq!(db.latest().unwrap().id, 2000);
+
     Ok(())
 }
 

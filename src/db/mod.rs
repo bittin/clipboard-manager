@@ -190,6 +190,9 @@ pub trait DbTrait: Sized {
 
     fn get_from_id(&self, id: EntryId) -> Option<&Self::Entry>;
 
+    /// The entry copied last, whether it is a favorite or not.
+    fn latest(&self) -> Option<&Self::Entry>;
+
     fn iter(&self) -> impl Iterator<Item = &'_ Self::Entry>;
 
     fn search_iter(&self) -> impl Iterator<Item = &'_ Self::Entry>;

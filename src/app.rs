@@ -413,7 +413,9 @@ impl<Db: DbTrait + 'static> cosmic::Application for AppState<Db> {
                         };
                 }
                 clipboard::ClipboardMessage::EmptyKeyboard => {
-                    if let Some(data) = self.db.get(0) {
+                    if !PRIVATE_MODE.load(atomic::Ordering::Relaxed)
+                        && let Some(data) = self.db.latest()
+                    {
                         return copy_iced(data.raw_content().clone());
                     }
                 }

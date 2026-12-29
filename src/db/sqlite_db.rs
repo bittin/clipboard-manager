@@ -663,6 +663,10 @@ impl DbTrait for DbSqlite {
         self.either_iter().nth(index)
     }
 
+    fn latest(&self) -> Option<&Self::Entry> {
+        self.times.values().next_back().map(|id| &self.entries[id])
+    }
+
     fn iter(&self) -> impl Iterator<Item = &'_ Self::Entry> {
         self.favorites
             .fav()
