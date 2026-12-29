@@ -568,6 +568,7 @@ impl<Db: DbTrait + 'static> cosmic::Application for AppState<Db> {
                     if let Err(e) = block_on(self.db.delete(id)) {
                         error!("can't delete {}: {}", id, e);
                     }
+                    self.page = self.page.min(self.page_count());
                 }
             },
             AppMsg::LinkClicked(url) => {

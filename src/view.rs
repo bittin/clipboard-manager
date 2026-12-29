@@ -127,8 +127,9 @@ impl<Db: DbTrait> AppState<Db> {
         .padding(15)
         .into()
     }
+    /// The index of the last page.
     pub fn page_count(&self) -> usize {
-        self.db.len() / self.config.maximum_entries_by_page.get() as usize
+        self.db.len().saturating_sub(1) / self.config.maximum_entries_by_page.get() as usize
     }
 
     fn list_view(&self) -> Element<'_, AppMsg> {
