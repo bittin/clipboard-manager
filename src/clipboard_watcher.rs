@@ -30,6 +30,9 @@ const BLOCKED_ATOMS: &[&str] = &[
     "COMPOUND_TEXT",
 ];
 
+/// Offered by password managers with content that should not be kept.
+const SECRET_HINT: &str = "x-kde-passwordManagerHint";
+
 /// Seat to operate on.
 #[derive(Copy, Clone, Eq, PartialEq, Debug, Hash, PartialOrd, Ord, Default)]
 pub enum Seat<'a> {
@@ -445,6 +448,12 @@ impl Watcher {
                 // If no mime types, treat as empty clipboard
                 if mime_types.is_empty() {
                     return Err(Error::ClipboardEmpty);
+                }
+
+                // Secrets are not even read, so they never reach the history.
+                if mime_types.contains(SECRET_HINT) {
+                    info!("skipping an entry marked as secret");
+                    return Ok(Vec::new());
                 }
 
                 let mut res = Vec::with_capacity(mime_types.len());
