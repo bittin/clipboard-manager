@@ -162,6 +162,8 @@ struct State {
     // Offers are cleaned up when replaced (in Selection/PrimarySelection events) or consumed (in start_watching).
     offers: HashMap<ZwlrDataControlOfferV1, HashSet<String>>,
     got_primary_selection: bool,
+    /// Set by a Selection event, taken by `start_watching`.
+    new_selection: bool,
     // waker: Waker,
     events: Vec<Event>,
 }
@@ -216,6 +218,7 @@ impl Dispatch<ZwlrDataControlDeviceV1, WlSeat> for State {
                 })
             }
             zwlr_data_control_device_v1::Event::Selection { id } => {
+                state.new_selection = true;
                 if let Some(seat_data) = state.common.get_mut_seat(seat) {
                     // Remove the old offer from the offers map before replacing
                     if let Some(old_offer) = seat_data.set_offer(id) {
@@ -391,6 +394,7 @@ impl Watcher {
             common,
             offers: HashMap::new(),
             got_primary_selection: false,
+            new_selection: false,
             events: Vec::new(),
         };
 
@@ -403,9 +407,17 @@ impl Watcher {
 
     // note: returning an iter cause some bugs with pipes
     pub fn start_watching(&mut self, seat: Seat<'_>) -> Result<Vec<(String, PipeReader)>, Error> {
-        self.queue
-            .blocking_dispatch(&mut self.state)
-            .map_err(Error::WaylandCommunication)?;
+        // Seat, output and other events wake the queue too. Without a new
+        // selection there is nothing to report, and the offer is already used.
+        loop {
+            self.queue
+                .blocking_dispatch(&mut self.state)
+                .map_err(Error::WaylandCommunication)?;
+
+            if std::mem::take(&mut self.state.new_selection) || self.primary {
+                break;
+            }
+        }
 
         // Check if the compositor supports primary selection.
         if self.primary && !self.state.got_primary_selection {
