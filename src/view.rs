@@ -1,5 +1,6 @@
-use std::{borrow::Cow, cmp::min, sync::LazyLock};
+use std::{borrow::Cow, cmp::min, io::Cursor, sync::LazyLock};
 
+use ::image::{DynamicImage, ImageDecoder, ImageReader};
 use cosmic::{
     Apply, Element,
     iced::{
@@ -40,6 +41,39 @@ where
     Renderer: cosmic::iced::core::Renderer,
 {
     Column::new()
+}
+
+/// No entry is drawn wider than this, at a scale of 2.
+const MAX_IMAGE_WIDTH: u32 = 800;
+
+/// The renderer drops images that are scrolled out of view and decodes them
+/// again at the next layout, which takes long for a screenshot. A scaled down
+/// copy of the pixels costs almost nothing to load again.
+fn image_handle(data: &[u8]) -> image::Handle {
+    scaled_down(data).unwrap_or_else(|| image::Handle::from_bytes(data.to_owned()))
+}
+
+/// `None` if the image is narrow enough, or can't be read.
+fn scaled_down(data: &[u8]) -> Option<image::Handle> {
+    let mut decoder = ImageReader::new(Cursor::new(data))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    let orientation = decoder.orientation().ok()?;
+    let mut picture = DynamicImage::from_decoder(decoder).ok()?;
+    picture.apply_orientation(orientation);
+
+    if picture.width() <= MAX_IMAGE_WIDTH {
+        return None;
+    }
+
+    let small = picture.thumbnail(MAX_IMAGE_WIDTH, u32::MAX).into_rgba8();
+    Some(image::Handle::from_rgba(
+        small.width(),
+        small.height(),
+        small.into_raw(),
+    ))
 }
 
 pub static SEARCH_ID: LazyLock<Id> = LazyLock::new(|| Id::new("search"));
@@ -267,7 +301,7 @@ impl<Db: DbTrait> AppState<Db> {
             .image_handles
             .borrow_mut()
             .entry(entry.id())
-            .or_insert_with(|| image::Handle::from_bytes(image_data.to_owned()))
+            .or_insert_with(|| image_handle(image_data))
             .clone();
 
         self.base_entry(entry, is_focused, image(handle).width(Length::Fill))

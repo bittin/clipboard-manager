@@ -19,6 +19,7 @@
 - the age and number limits apply as you copy, not only at start
 - the search field takes what you type as soon as the popup opens
 - the arrow keys scroll the list
+- screenshots in the list no longer make the popup stall
 - no empty last page
 - much less output in the system log
 - less memory use

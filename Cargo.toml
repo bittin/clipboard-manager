@@ -41,6 +41,7 @@ include_dir = "0.7"
 itertools = "0.15"
 regex = "1"
 open = "5"
+image = { version = "0.25", default-features = false }
 
 [dependencies.libcosmic]
 git = "https://github.com/pop-os/libcosmic"

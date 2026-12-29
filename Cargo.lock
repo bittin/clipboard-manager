@@ -1006,6 +1006,7 @@ dependencies = [
  "futures",
  "i18n-embed",
  "i18n-embed-fl",
+ "image",
  "include_dir",
  "itertools",
  "libcosmic",
