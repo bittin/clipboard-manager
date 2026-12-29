@@ -1,5 +1,5 @@
 use std::{
-    os::fd::{FromRawFd, IntoRawFd, OwnedFd},
+    os::fd::OwnedFd,
     sync::{
         Arc,
         atomic::{self},
@@ -8,16 +8,16 @@ use std::{
 
 use cosmic::iced::{futures::SinkExt, stream::channel};
 use futures::Stream;
-use futures::future::join_all;
 use itertools::Itertools;
 use tokio::io::AsyncReadExt;
+use tokio::net::unix::pipe::Receiver;
 use tokio::sync::mpsc;
-use tokio::time::{Duration, timeout};
+use tokio::time::{Duration, Instant, timeout};
 
 use crate::{
-    clipboard_watcher::{self, Provider},
+    clipboard_watcher::{self, Provider, Selection},
     config::PRIVATE_MODE,
-    db::MimeDataMap,
+    db::{MimeDataMap, mime_rank},
 };
 
 #[derive(Debug, Clone)]
@@ -59,6 +59,57 @@ enum WatchRes<I> {
     Some(I),
     Empty(Option<Provider>),
     Err(clipboard_watcher::Error),
+}
+
+/// How long a source app gets for one kind of content, and for all of them.
+const READ_TIMEOUT: Duration = Duration::from_secs(3);
+const READ_ALL_TIMEOUT: Duration = Duration::from_secs(6);
+
+/// Asks for one kind of content at a time: some apps hang or crash when they
+/// have to serve several at once.
+async fn read_selection(mut selection: Selection) -> MimeDataMap {
+    // The kinds that are shown come first, in case the time runs out.
+    let mut mime_types = std::mem::take(&mut selection.mime_types);
+    mime_types.sort_by_key(|mime| (mime_rank(mime), mime.clone()));
+
+    let mut data = MimeDataMap::new();
+    let deadline = Instant::now() + READ_ALL_TIMEOUT;
+
+    for mime_type in mime_types {
+        let limit = READ_TIMEOUT.min(deadline.saturating_duration_since(Instant::now()));
+        if limit.is_zero() {
+            warn!("read timeout, leaving out: {mime_type}");
+            continue;
+        }
+
+        let pipe = match selection.receive(&mime_type) {
+            Ok(pipe) => pipe,
+            Err(e) => {
+                warn!("can't ask for {mime_type}: {e}");
+                break;
+            }
+        };
+
+        let mut pipe = match Receiver::from_owned_fd(OwnedFd::from(pipe)) {
+            Ok(receiver) => receiver,
+            Err(e) => {
+                warn!("failed to create async pipe receiver: {mime_type} {e}");
+                continue;
+            }
+        };
+
+        let mut contents = Vec::new();
+        match timeout(limit, pipe.read_to_end(&mut contents)).await {
+            Ok(Ok(0)) => debug!("data is empty: {mime_type}"),
+            Ok(Ok(_)) => {
+                data.insert(mime_type, contents);
+            }
+            Ok(Err(e)) => warn!("read error on external pipe clipboard: {mime_type} {e}"),
+            Err(_) => warn!("read timeout ({limit:?}): {mime_type}"),
+        }
+    }
+
+    data
 }
 
 pub fn sub() -> impl Stream<Item = ClipboardMessage> {
@@ -117,54 +168,7 @@ pub fn sub() -> impl Stream<Item = ClipboardMessage> {
 
                     match rx.recv().await {
                         Some(WatchRes::Some(res)) => {
-                            let mut data = MimeDataMap::new();
-
-                            let read_futures = res.into_iter().map(|(mime_type, pipe)| async move {
-                                let raw_fd = pipe.into_raw_fd();
-                                let owned_fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
-
-                                let mut async_pipe =
-                                    match tokio::net::unix::pipe::Receiver::from_owned_fd(owned_fd)
-                                    {
-                                        Ok(receiver) => receiver,
-                                        Err(e) => {
-                                            warn!(
-                                                "failed to create async pipe receiver: {mime_type} {e}"
-                                            );
-                                            return None;
-                                        }
-                                    };
-
-                                let mut contents = Vec::new();
-                                match timeout(
-                                    Duration::from_millis(500),
-                                    async_pipe.read_to_end(&mut contents),
-                                )
-                                .await
-                                {
-                                    Ok(Ok(len)) => {
-                                        if len == 0 {
-                                            debug!("data is empty: {mime_type}");
-                                            None
-                                        } else {
-                                            Some((mime_type, contents))
-                                        }
-                                    }
-                                    Ok(Err(e)) => {
-                                        warn!("read error on external pipe clipboard: {mime_type} {e}");
-                                        None
-                                    }
-                                    Err(_) => {
-                                        warn!("read timeout (500ms): {mime_type}");
-                                        None
-                                    }
-                                }
-                            });
-
-                            let read_results = join_all(read_futures).await;
-                            for (mime_type, contents) in read_results.into_iter().flatten() {
-                                data.insert(mime_type, contents);
-                            }
+                            let data = read_selection(res).await;
 
                             if !data.is_empty() {
                                 let mimes = data

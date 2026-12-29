@@ -75,6 +75,14 @@ const PRIV_MIME_TYPES_SIMPLE: &[&str] = &[
     "UTF8_STRING",
     "TEXT",
 ];
+/// Lower for the content that is preferably shown.
+pub fn mime_rank(mime: &str) -> usize {
+    PRIV_MIME_TYPES_SIMPLE
+        .iter()
+        .position(|m| *m == mime)
+        .unwrap_or(PRIV_MIME_TYPES_SIMPLE.len())
+}
+
 const PRIV_MIME_TYPES_REGEX_STR: &[&str] = &["text/plain*", "text/*", "image/*"];
 
 static PRIV_MIME_TYPES_REGEX: LazyLock<Vec<Regex>> = LazyLock::new(|| {

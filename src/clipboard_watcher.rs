@@ -157,6 +157,30 @@ where
     }
 }
 
+/// What one selection offers. Each kind of content is asked for with
+/// [`Selection::receive`].
+pub struct Selection {
+    offer: Option<ZwlrDataControlOfferV1>,
+    connection: Connection,
+    pub mime_types: Vec<String>,
+}
+
+impl Selection {
+    pub fn receive(&self, mime_type: &str) -> Result<PipeReader, Error> {
+        let (read, write) = std::io::pipe().map_err(Error::PipeCreation)?;
+
+        if let Some(offer) = &self.offer {
+            offer.receive(mime_type.to_string(), write.as_fd());
+        }
+        drop(write);
+
+        // Flush so the compositor can prompt the source app to write.
+        self.connection.flush().map_err(Error::WaylandFlush)?;
+
+        Ok(read)
+    }
+}
+
 /// Puts content on the clipboard through the data control protocol. The normal
 /// way needs the keyboard focus, which the applet only has while its popup is open.
 #[derive(Clone, Debug)]
@@ -465,7 +489,7 @@ impl Watcher {
     }
 
     // note: returning an iter cause some bugs with pipes
-    pub fn start_watching(&mut self, seat: Seat<'_>) -> Result<Vec<(String, PipeReader)>, Error> {
+    pub fn start_watching(&mut self, seat: Seat<'_>) -> Result<Selection, Error> {
         // Seat, output and other events wake the queue too. Without a new
         // selection there is nothing to report, and the offer is already used.
         loop {
@@ -524,31 +548,29 @@ impl Watcher {
                 // Secrets are not even read, so they never reach the history.
                 if mime_types.contains(SECRET_HINT) {
                     info!("skipping an entry marked as secret");
-                    return Ok(Vec::new());
+                    return Ok(Selection {
+                        offer: None,
+                        connection: self.state.common.connection.clone(),
+                        mime_types: Vec::new(),
+                    });
                 }
 
-                let mut res = Vec::with_capacity(mime_types.len());
+                let mime_types = mime_types
+                    .into_iter()
+                    .filter(|mime_type| {
+                        let blocked = BLOCKED_ATOMS.contains(&mime_type.as_str());
+                        if blocked {
+                            debug!("skipping X11 atom: {mime_type}");
+                        }
+                        !blocked
+                    })
+                    .collect();
 
-                for mime_type in mime_types {
-                    if BLOCKED_ATOMS.contains(&mime_type.as_str()) {
-                        debug!("skipping X11 atom: {mime_type}");
-                        continue;
-                    }
-
-                    // Create a pipe for content transfer.
-                    let (read, write) = std::io::pipe().map_err(Error::PipeCreation)?;
-
-                    // Start the transfer.
-                    offer.receive(mime_type.clone(), write.as_fd());
-                    drop(write);
-
-                    res.push((mime_type, read));
-                }
-
-                // Flush receive requests so the compositor can prompt source apps to write data.
-                self.queue.flush().map_err(Error::WaylandFlush)?;
-
-                Ok(res)
+                Ok(Selection {
+                    offer: Some(offer),
+                    connection: self.state.common.connection.clone(),
+                    mime_types,
+                })
             }
             None => {
                 info!("keyboard is empty");
