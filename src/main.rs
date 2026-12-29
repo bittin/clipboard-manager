@@ -2,6 +2,8 @@
 // #![allow(unused_macros)]
 // #![allow(unused_imports)]
 
+use std::io::IsTerminal;
+
 use app::{AppState, Flags};
 use config::{CONFIG_VERSION, Config};
 use cosmic::cosmic_config;
@@ -25,24 +27,26 @@ mod view;
 extern crate tracing;
 
 fn setup_logs() {
-    let fmt_layer = fmt::layer().with_target(true);
+    // iced warns once for every window event a busy subscription drops, which
+    // fills the journal with thousands of lines that nobody can act on.
     let filter_layer = EnvFilter::try_from_default_env().unwrap_or(EnvFilter::new(format!(
-        "warn,{}=warn",
+        "warn,{}=warn,iced_futures::subscription::tracker=error",
         env!("CARGO_CRATE_NAME")
     )));
+    let journal_layer = tracing_journald::layer().ok();
 
-    if let Ok(journal_layer) = tracing_journald::layer() {
-        tracing_subscriber::registry()
-            .with(filter_layer)
-            .with(fmt_layer)
-            .with(journal_layer)
-            .init();
-    } else {
-        tracing_subscriber::registry()
-            .with(filter_layer)
-            .with(fmt_layer)
-            .init();
-    }
+    // The panel forwards an applet's output to the journal, so printing there
+    // too would log every line twice.
+    // A terminal can inherit the panel's variables, hence the second check.
+    let in_panel =
+        std::env::var_os("COSMIC_PANEL_SIZE").is_some() && !std::io::stdout().is_terminal();
+    let fmt_layer = (journal_layer.is_none() || !in_panel).then(|| fmt::layer().with_target(true));
+
+    tracing_subscriber::registry()
+        .with(filter_layer)
+        .with(fmt_layer)
+        .with(journal_layer)
+        .init();
 }
 
 fn main() {
