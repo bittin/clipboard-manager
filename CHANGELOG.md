@@ -24,6 +24,7 @@
 - much less output in the system log
 - less memory use
 - fewer freezes on copy and paste
+- apps that hand out one kind of content at a time no longer lose any of it
 
 ### Changed
 
