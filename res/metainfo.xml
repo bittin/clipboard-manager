@@ -25,7 +25,7 @@
 
     <project_group>COSMIC</project_group>
 
-    <developer id="tld.vendor">
+    <developer id="io.github.wiiznokes">
         <name>wiiznokes</name>
     </developer>
 
