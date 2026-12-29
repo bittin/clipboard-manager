@@ -110,31 +110,7 @@ impl<Db: DbTrait + 'static> AppState<Db> {
     fn focus_next(&mut self) -> Task<AppMsg> {
         if self.db.len() > 0 {
             self.focused = (self.focused + 1) % self.db.len();
-            self.page = self.focused / self.config.maximum_entries_by_page.get() as usize;
-
-            debug!("");
-            debug!("len = {}", self.db.len());
-            debug!("focused = {}", self.focused);
-            debug!(
-                "maximum_entries_by_page = {}",
-                self.config.maximum_entries_by_page.get() as usize
-            );
-            debug!("page = {}", self.page);
-
-            // will not work with last page but it is not used anyway because have bug
-            let delta_y = (self.focused % self.config.maximum_entries_by_page.get() as usize)
-                as f32
-                / self.config.maximum_entries_by_page.get() as f32;
-
-            debug!("delta_y = {}", delta_y);
-
-            task::widget(operation::scrollable::snap_to(
-                SCROLLABLE_ID.clone(),
-                RelativeOffset {
-                    x: None,
-                    y: Some(delta_y.max(1.).max(0.0)),
-                },
-            ))
+            self.show_focused()
         } else {
             Task::none()
         }
@@ -143,32 +119,29 @@ impl<Db: DbTrait + 'static> AppState<Db> {
     fn focus_previous(&mut self) -> Task<AppMsg> {
         if self.db.len() > 0 {
             self.focused = (self.focused + self.db.len() - 1) % self.db.len();
-            self.page = self.focused / self.config.maximum_entries_by_page.get() as usize;
-
-            debug!("");
-            debug!("len = {}", self.db.len());
-            debug!("focused = {}", self.focused);
-            debug!(
-                "maximum_entries_by_page = {}",
-                self.config.maximum_entries_by_page.get() as usize
-            );
-            debug!("page = {}", self.page);
-
-            let delta_y = (self.focused % self.config.maximum_entries_by_page.get() as usize)
-                as f32
-                / self.config.maximum_entries_by_page.get() as f32;
-
-            debug!("delta_y = {}", delta_y);
-            task::widget(operation::scrollable::snap_to(
-                SCROLLABLE_ID.clone(),
-                RelativeOffset {
-                    x: None,
-                    y: Some(delta_y.max(1.).max(0.0)),
-                },
-            ))
+            self.show_focused()
         } else {
             Task::none()
         }
+    }
+
+    /// Turns to the page of the focused entry and scrolls it into view.
+    fn show_focused(&mut self) -> Task<AppMsg> {
+        let per_page = self.config.maximum_entries_by_page.get() as usize;
+        self.page = self.focused / per_page;
+
+        // The share of the list above the focused entry. Scrolling by the same
+        // share keeps it visible.
+        let on_page = per_page.min(self.db.len() - self.page * per_page);
+        let y = (self.focused % per_page) as f32 / on_page.saturating_sub(1).max(1) as f32;
+
+        task::widget(operation::scrollable::snap_to(
+            SCROLLABLE_ID.clone(),
+            RelativeOffset {
+                x: None,
+                y: Some(y),
+            },
+        ))
     }
 
     fn toggle_popup(&mut self, kind: PopupKind) -> Task<AppMsg> {

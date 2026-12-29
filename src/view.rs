@@ -216,7 +216,7 @@ impl<Db: DbTrait> AppState<Db> {
                         .scrollbar_width(0)
                         .scrollbar_padding(0)
                         .class(cosmic::theme::iced::Scrollable::Minimal)
-                        // .id(SCROLLABLE_ID.clone())
+                        .id(SCROLLABLE_ID.clone())
                         .into()
                 }
             }))
