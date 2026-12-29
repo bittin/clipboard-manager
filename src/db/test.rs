@@ -206,6 +206,44 @@ async fn favorites() {
 
 #[tokio::test]
 #[serial]
+async fn delete_favorite_then_restart() -> Result<()> {
+    let db_path = prepare_db_dir();
+
+    let mut db = DbSqlite::with_path(&Config::default(), &db_path).await?;
+
+    for time in [1000, 2000, 3000] {
+        let content = time.to_string();
+        db.insert_with_time(build_content(&[("text/plain", &content)]), time)
+            .await?;
+        db.add_favorite(time, None).await?;
+    }
+
+    db.delete(1000).await?;
+    drop(db);
+
+    let mut db = DbSqlite::with_path(&Config::default(), &db_path).await?;
+    assert_eq!(db.favorites.fav(), &vec![2000, 3000]);
+
+    // A database that already has a gap in the positions opens too, and is repaired.
+    sqlx::query("UPDATE FavoriteClipboardEntries SET position = position * 2 + 1")
+        .execute(db.connection())
+        .await?;
+    drop(db);
+
+    let mut db = DbSqlite::with_path(&Config::default(), &db_path).await?;
+    assert_eq!(db.favorites.fav(), &vec![2000, 3000]);
+
+    let positions: Vec<i32> =
+        sqlx::query_scalar("SELECT position FROM FavoriteClipboardEntries ORDER BY position")
+            .fetch_all(db.connection())
+            .await?;
+    assert_eq!(positions, vec![0, 1]);
+
+    Ok(())
+}
+
+#[tokio::test]
+#[serial]
 async fn lock() {
     let db_path = prepare_db_dir();
 

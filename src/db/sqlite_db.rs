@@ -170,6 +170,13 @@ impl Debug for Entry {
     }
 }
 
+#[cfg(test)]
+impl DbSqlite {
+    pub(super) fn connection(&mut self) -> &mut SqliteConnection {
+        &mut self.conn
+    }
+}
+
 impl DbTrait for DbSqlite {
     type Entry = Entry;
 
@@ -324,10 +331,23 @@ impl DbTrait for DbSqlite {
 
             rows.sort_by_key(|e1| e1.1);
 
-            debug_assert_eq!(rows.last().map(|e| e.1 + 1).unwrap_or(0), rows.len());
+            for (index, (id, position)) in rows.into_iter().enumerate() {
+                self.favorites.insert_at(id, None);
 
-            for (id, pos) in rows {
-                self.favorites.insert_at(id, Some(pos));
+                // Positions are list indexes, so close any gap in the database.
+                if index != position && self.lock.owns_lock() {
+                    let query = r#"
+                        UPDATE FavoriteClipboardEntries
+                        SET position = $1
+                        WHERE id = $2;
+                    "#;
+
+                    sqlx::query(query)
+                        .bind(index as i32)
+                        .bind(id)
+                        .execute(&mut self.conn)
+                        .await?;
+                }
             }
         }
 
@@ -474,6 +494,11 @@ impl DbTrait for DbSqlite {
     }
 
     async fn delete(&mut self, id: EntryId) -> Result<()> {
+        // Deleting the entry would drop its favorite row without moving the others up.
+        if self.favorites.contains(&id) {
+            self.remove_favorite(id).await?;
+        }
+
         let query = r#"
             DELETE FROM ClipboardEntries
             WHERE id = ?;
@@ -485,10 +510,6 @@ impl DbTrait for DbSqlite {
             Some(entry) => {
                 self.hashs.remove(&entry.get_hash());
                 self.times.remove(&entry.creation);
-
-                if entry.is_favorite() {
-                    self.favorites.remove(&entry.id);
-                }
             }
             None => {
                 warn!("no entry to remove")
