@@ -150,13 +150,17 @@ async fn truncate_wal(conn: &mut SqliteConnection) {
     }
 }
 
-/// Rewrites the database without its free pages, so the file shrinks.
+/// Rewrites the database without its free pages, so the file shrinks. Only
+/// when they are a quarter of it: new entries use free pages anyway.
 async fn vacuum(conn: &mut SqliteConnection) -> Result<()> {
     let free: i64 = sqlx::query_scalar("PRAGMA freelist_count")
         .fetch_one(&mut *conn)
         .await?;
+    let pages: i64 = sqlx::query_scalar("PRAGMA page_count")
+        .fetch_one(&mut *conn)
+        .await?;
 
-    if free > 0 {
+    if free * 4 >= pages {
         sqlx::query("VACUUM").execute(conn).await?;
     }
 
