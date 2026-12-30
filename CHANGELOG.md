@@ -12,7 +12,7 @@
 
 - the applet no longer crashes at every start after a favorite is deleted
 - Enter after a search copies the entry that is shown
-- closing the source app puts the last copy back, not the first favorite, and nothing in private mode
+- what you copied stays on the clipboard after the app you copied from is closed: the last copy is put back, not the first favorite, and nothing in private mode. It no longer depends on which window has the keyboard
 - plugging in a screen or a device no longer replaces the clipboard
 - entries that password managers mark as secret are not kept
 - the history can only be read by you, and deleted entries are removed from the file

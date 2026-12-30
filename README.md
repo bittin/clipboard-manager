@@ -6,6 +6,12 @@ The goal is to make a simple yet fast clipboard history, with a focus on UX, rap
 
 There is a quick settings popup when you right click the icon.
 
+What you copied stays on the clipboard when you close the app you copied from: the applet puts the last entry back. It does not do this in private mode.
+
+## Requirements
+
+The compositor needs to support the `zwlr_data_control_manager_v1` protocol, as COSMIC does. The applet uses it to read what you copy and to put the last entry back. Without it, the popup shows "The data control protocol is not active".
+
 ## Install
 
 The applet is available in the cosmic-store.

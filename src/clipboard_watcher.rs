@@ -1,8 +1,10 @@
 #![allow(dead_code)]
 use std::{
     collections::{HashMap, HashSet},
-    io::{self, PipeReader},
+    fs::File,
+    io::{self, PipeReader, Write},
     os::fd::AsFd,
+    sync::Arc,
 };
 
 use cosmic::cctk::{
@@ -10,9 +12,10 @@ use cosmic::cctk::{
         zwlr_data_control_device_v1::{self, ZwlrDataControlDeviceV1},
         zwlr_data_control_manager_v1::ZwlrDataControlManagerV1,
         zwlr_data_control_offer_v1::{self, ZwlrDataControlOfferV1},
+        zwlr_data_control_source_v1::{self, ZwlrDataControlSourceV1},
     },
     wayland_client::{
-        self, ConnectError, Connection, Dispatch, DispatchError, EventQueue, Proxy,
+        self, ConnectError, Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle,
         delegate_dispatch, event_created_child,
         globals::{BindError, GlobalError, GlobalListContents, registry_queue_init},
         protocol::{
@@ -21,6 +24,8 @@ use cosmic::cctk::{
         },
     },
 };
+
+use crate::db::MimeDataMap;
 
 const BLOCKED_ATOMS: &[&str] = &[
     "SAVE_TARGETS",
@@ -114,6 +119,7 @@ impl SeatData {
 }
 
 pub struct CommonState {
+    pub connection: Connection,
     pub seats: Vec<(WlSeat, SeatData)>,
     pub clipboard_manager: ZwlrDataControlManagerV1,
 }
@@ -148,6 +154,30 @@ where
                 warn!("received name event for unknown seat");
             }
         }
+    }
+}
+
+/// Puts content on the clipboard through the data control protocol. The normal
+/// way needs the keyboard focus, which the applet only has while its popup is open.
+#[derive(Clone, Debug)]
+pub struct Provider {
+    connection: Connection,
+    manager: ZwlrDataControlManagerV1,
+    device: ZwlrDataControlDeviceV1,
+    queue: QueueHandle<State>,
+}
+
+impl Provider {
+    pub fn provide(&self, data: MimeDataMap) -> Result<(), Error> {
+        let mime_types: Vec<String> = data.keys().cloned().collect();
+        let source = self.manager.create_data_source(&self.queue, Arc::new(data));
+
+        for mime_type in mime_types {
+            source.offer(mime_type);
+        }
+        self.device.set_selection(Some(&source));
+
+        self.connection.flush().map_err(Error::WaylandFlush)
     }
 }
 
@@ -265,6 +295,33 @@ impl Dispatch<ZwlrDataControlOfferV1, ()> for State {
     }
 }
 
+impl Dispatch<ZwlrDataControlSourceV1, Arc<MimeDataMap>> for State {
+    fn event(
+        _state: &mut Self,
+        source: &ZwlrDataControlSourceV1,
+        event: <ZwlrDataControlSourceV1 as wayland_client::Proxy>::Event,
+        data: &Arc<MimeDataMap>,
+        _conn: &wayland_client::Connection,
+        _qhandle: &wayland_client::QueueHandle<Self>,
+    ) {
+        match event {
+            zwlr_data_control_source_v1::Event::Send { mime_type, fd } => {
+                let data = data.clone();
+                // A slow reader must not hold up the watcher.
+                std::thread::spawn(move || {
+                    if let Some(content) = data.get(&mime_type)
+                        && let Err(e) = File::from(fd).write_all(content)
+                    {
+                        debug!("can't write {mime_type}: {e}");
+                    }
+                });
+            }
+            zwlr_data_control_source_v1::Event::Cancelled => source.destroy(),
+            _ => (),
+        }
+    }
+}
+
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
     #[error("Couldn't connect to the Wayland compositor")]
@@ -355,6 +412,7 @@ where
     });
 
     let state = CommonState {
+        connection: conn,
         seats,
         clipboard_manager,
     };
@@ -391,6 +449,18 @@ impl Watcher {
             state,
             queue,
             primary: false,
+        })
+    }
+
+    /// `None` when the seat has no data device anymore.
+    pub fn provider(&self) -> Option<Provider> {
+        let (_, seat) = self.state.common.seats.first()?;
+
+        Some(Provider {
+            connection: self.state.common.connection.clone(),
+            manager: self.state.common.clipboard_manager.clone(),
+            device: seat.device.clone()?,
+            queue: self.queue.handle(),
         })
     }
 

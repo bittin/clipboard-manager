@@ -398,11 +398,12 @@ impl<Db: DbTrait + 'static> cosmic::Application for AppState<Db> {
                             ClipboardState::Error(ErrorState::Other(e.to_string()))
                         };
                 }
-                clipboard::ClipboardMessage::EmptyKeyboard => {
+                clipboard::ClipboardMessage::EmptyKeyboard(provider) => {
                     if !PRIVATE_MODE.load(atomic::Ordering::Relaxed)
                         && let Some(data) = self.db.latest()
+                        && let Err(e) = provider.provide(data.raw_content().clone())
                     {
-                        return copy_iced(data.raw_content().clone());
+                        warn!("can't provide the last entry: {e}");
                     }
                 }
             },

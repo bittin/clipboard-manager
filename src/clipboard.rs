@@ -14,7 +14,11 @@ use tokio::io::AsyncReadExt;
 use tokio::sync::mpsc;
 use tokio::time::{Duration, timeout};
 
-use crate::{clipboard_watcher, config::PRIVATE_MODE, db::MimeDataMap};
+use crate::{
+    clipboard_watcher::{self, Provider},
+    config::PRIVATE_MODE,
+    db::MimeDataMap,
+};
 
 #[derive(Debug, Clone)]
 pub enum ClipboardMessage {
@@ -22,7 +26,7 @@ pub enum ClipboardMessage {
     Data(MimeDataMap),
     /// Means that the source was closed, or the compurer just started
     /// This means the clipboard manager must become the source, by providing the last entry
-    EmptyKeyboard,
+    EmptyKeyboard(Provider),
     /// Recoverable error - can potentially retry
     ErrorRecoverable(ClipboardError),
     /// Fatal error - requires intervention or configuration change
@@ -53,7 +57,7 @@ impl ClipboardError {
 
 enum WatchRes<I> {
     Some(I),
-    None,
+    Empty(Option<Provider>),
     Err(clipboard_watcher::Error),
 }
 
@@ -82,7 +86,8 @@ pub fn sub() -> impl Stream<Item = ClipboardMessage> {
                             }
                             Err(e) => match e {
                                 clipboard_watcher::Error::ClipboardEmpty => {
-                                    if tx.blocking_send(WatchRes::None).is_err() {
+                                    let provider = clipboard_watcher.provider();
+                                    if tx.blocking_send(WatchRes::Empty(provider)).is_err() {
                                         debug!(
                                             "clipboard channel receiver dropped, exiting watcher loop"
                                         );
@@ -175,9 +180,16 @@ pub fn sub() -> impl Stream<Item = ClipboardMessage> {
                             }
                         }
 
-                        Some(WatchRes::None) => {
+                        Some(WatchRes::Empty(provider)) => {
                             debug!("empty keyboard");
-                            if output.send(ClipboardMessage::EmptyKeyboard).await.is_err() {
+                            let Some(provider) = provider else {
+                                continue;
+                            };
+                            if output
+                                .send(ClipboardMessage::EmptyKeyboard(provider))
+                                .await
+                                .is_err()
+                            {
                                 warn!("clipboard output channel closed");
                                 return;
                             }
